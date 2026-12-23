@@ -1,0 +1,4 @@
+/* Desktop-only touches. Kept tiny on purpose: the web app's own styles do the rest. */
+.cd-sec-wrap .re-perm .btn { flex-shrink: 0; }
+.cd-sec-wrap .field input { min-width: 0; }
+.cd-sec-wrap .field label small { text-transform: none; letter-spacing: 0; }

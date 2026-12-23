@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<title>Cerium</title>
+<style>
+  :root {
+    --tb-bg: #181818;
+    --tb-fg: #f2f2f3;
+    --tb-dim: #a0a0a8;
+    --tb-border: rgba(255,255,255,.09);
+    --tb-hover: rgba(255,255,255,.08);
+    --tb-accent: #3461ee;
+    --tb-close: #ee2b3f;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: var(--tb-bg); }
+  body {
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: 12.5px; color: var(--tb-fg);
+    -webkit-font-smoothing: antialiased; user-select: none; cursor: default;
+  }
+  .bar {
+    height: 36px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+    background: var(--tb-bg); border-bottom: 1px solid var(--tb-border);
+    -webkit-app-region: drag; transition: background .25s;
+  }
+  .left, .right { display: flex; align-items: center; min-width: 0; }
+  .left { gap: 8px; padding-left: 12px; }
+  .right { justify-content: flex-end; gap: 8px; padding-right: 6px; }
+
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .1px; }
+  .brand img { width: 16px; height: 12px; object-fit: contain; display: block; opacity: .95; }
+  .unread {
+    display: none; min-width: 18px; height: 16px; padding: 0 5px; border-radius: 8px;
+    background: var(--tb-accent); color: #fff; font-size: 10.5px; font-weight: 700;
+    align-items: center; justify-content: center; line-height: 1;
+  }
+  .unread.on { display: inline-flex; }
+
+  .ctx {
+    display: flex; align-items: center; gap: 8px; max-width: min(46vw, 560px); min-width: 0;
+    padding: 0 12px; height: 24px; border-radius: 12px; transition: opacity .15s ease;
+  }
+  .ctx.hide { display: none; }
+  .ctx svg { width: 14px; height: 14px; flex-shrink: 0; fill: none; stroke: var(--tb-dim); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .ctx .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ctx .s { color: var(--tb-dim); white-space: nowrap; flex-shrink: 0; font-size: 12px; }
+  .ctx .s:not(:empty)::before { content: "·"; margin-right: 8px; }
+  .ctx.swap { opacity: 0; }
+
+  .pill {
+    display: none; -webkit-app-region: no-drag; height: 22px; padding: 0 10px; border-radius: 11px;
+    border: 1px solid color-mix(in srgb, var(--tb-accent) 55%, transparent);
+    background: color-mix(in srgb, var(--tb-accent) 20%, transparent);
+    color: var(--tb-fg); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    align-items: center; gap: 6px;
+  }
+  .pill.on { display: inline-flex; }
+  .pill:hover { background: color-mix(in srgb, var(--tb-accent) 34%, transparent); }
+  .pill.static { cursor: default; opacity: .85; }
+  .pill svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  .controls { display: flex; align-items: center; gap: 2px; -webkit-app-region: no-drag; }
+  .btn {
+    width: 38px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: var(--tb-fg);
+    display: grid; place-items: center; cursor: default; transition: background .12s, color .12s;
+  }
+  .btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+  .btn:hover { background: var(--tb-hover); }
+  .btn:active { background: color-mix(in srgb, var(--tb-fg) 16%, transparent); }
+  .btn.close:hover { background: var(--tb-close); color: #fff; }
+  .btn.close:active { background: color-mix(in srgb, var(--tb-close) 80%, #000); color: #fff; }
+  .btn .restore { display: none; }
+  body.max .btn .restore { display: block; }
+  body.max .btn .maximize { display: none; }
+
+  body.inactive .brand, body.inactive .ctx .t, body.inactive .btn { opacity: .55; }
+  body.inactive .ctx .s { opacity: .6; }
+  @media (max-width: 760px) { .ctx .s { display: none; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body class="inactive">
+  <div class="bar" id="bar">
+    <div class="left">
+      <div class="brand"><img src="logo.png" alt="" draggable="false"><span>Cerium</span></div>
+      <span class="unread" id="unread">0</span>
+    </div>
+
+    <div class="ctx hide" id="ctx" aria-live="polite">
+      <svg id="ctx-icon" viewBox="0 0 24 24"></svg>
+      <span class="t" id="ctx-title"></span>
+      <span class="s" id="ctx-sub"></span>
+    </div>
+
+    <div class="right">
+      <button class="pill" id="pill" type="button"></button>
+      <div class="controls">
+        <button class="btn" id="b-min" type="button" aria-label="Minimize" title="Minimize">
+          <svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg>
+        </button>
+        <button class="btn" id="b-max" type="button" aria-label="Maximize" title="Maximize">
+          <svg class="maximize" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1.6"/></svg>
+          <svg class="restore" viewBox="0 0 12 12"><rect x="2" y="3.6" width="6.4" height="6.4" rx="1.4"/><path d="M4 3.6V3a1.2 1.2 0 0 1 1.2-1.2H9A1.2 1.2 0 0 1 10.2 3v3.8A1.2 1.2 0 0 1 9 8H8.4"/></svg>
+        </button>
+        <button class="btn close" id="b-close" type="button" aria-label="Close" title="Close">
+          <svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const ICONS = {
+    home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>',
+    discover: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
+    saved: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
+    room: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.4-3 2.7-4.8 5.5-4.8s5.1 1.8 5.5 4.8"/><circle cx="17" cy="9" r="2.4"/><path d="M16.5 14.4c2.3.1 3.7 1.6 4 4"/>',
+    dm: '<path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/>',
+    auth: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'
+  };
+  let showContext = true, ctx = { kind: 'home', title: '', sub: '' }, unread = 0, upd = null;
+
+  /* ---- window controls ---- */
+  $('b-min').onclick = () => tb.minimize();
+  $('b-max').onclick = () => tb.toggleMax();
+  $('b-close').onclick = () => tb.close();
+
+  function applyState(s) {
+    if (!s) return;
+    document.body.classList.toggle('max', !!s.maximized);
+    document.body.classList.toggle('inactive', !s.focused);
+    const m = $('b-max'); const label = s.maximized ? 'Restore' : 'Maximize';
+    m.title = label; m.setAttribute('aria-label', label);
+  }
+
+  /* ---- chat / room / DM name ---- */
+  function paintContext(animate) {
+    const el = $('ctx');
+    const visible = showContext && ctx && ctx.title;
+    el.classList.toggle('hide', !visible);
+    if (!visible) return;
+    const apply = () => {
+      $('ctx-icon').innerHTML = ICONS[ctx.kind] || ICONS.home;
+      $('ctx-title').textContent = ctx.title;
+      $('ctx-sub').textContent = ctx.sub || '';
+      el.title = ctx.sub ? ctx.title + ' · ' + ctx.sub : ctx.title;
+      el.classList.remove('swap');
+    };
+    if (animate) { el.classList.add('swap'); setTimeout(apply, 110); } else apply();
+  }
+
+  /* ---- unread pill + taskbar overlay badge ---- */
+  function paintUnread() {
+    const p = $('unread');
+    p.textContent = unread > 99 ? '99+' : String(unread);
+    p.classList.toggle('on', unread > 0);
+    if (!unread) { tb.setBadge(null, ''); return; }
+    const c = document.createElement('canvas'); c.width = c.height = 32;
+    const g = c.getContext('2d');
+    g.fillStyle = '#ef4444'; g.beginPath(); g.arc(16, 16, 15, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const label = unread > 9 ? '9+' : String(unread);
+    g.font = '700 ' + (label.length > 1 ? 17 : 21) + 'px "Segoe UI", system-ui, sans-serif';
+    g.fillText(label, 16, 17);
+    tb.setBadge(c.toDataURL('image/png'), unread + ' unread');
+  }
+
+  /* ---- update pill ---- */
+  const ARROW = '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg>';
+  function paintUpdate() {
+    const p = $('pill');
+    p.className = 'pill'; p.onclick = null;
+    if (!upd) return;
+    if (upd.state === 'ready') {
+      p.innerHTML = ARROW + 'Restart to update'; p.classList.add('on'); p.onclick = () => tb.installUpdate();
+      p.title = 'Version ' + upd.version + ' is ready to install';
+    } else if (upd.web) {
+      p.innerHTML = ARROW + 'New version · Reload'; p.classList.add('on'); p.onclick = () => tb.applyWebUpdate();
+      p.title = 'A new version of Cerium was deployed';
+    } else if (upd.state === 'downloading') {
+      p.innerHTML = 'Updating… ' + (upd.percent || 0) + '%'; p.classList.add('on', 'static');
+      p.title = 'Downloading version ' + (upd.version || '');
+    }
+  }
+
+  /* ---- theme sync with the web app ---- */
+  function applyTheme(t) {
+    if (!t) return;
+    const r = document.documentElement.style;
+    if (t.bg) r.setProperty('--tb-bg', t.bg);
+    if (t.fg) r.setProperty('--tb-fg', t.fg);
+    if (t.dim) r.setProperty('--tb-dim', t.dim);
+    if (t.border) r.setProperty('--tb-border', t.border);
+    if (t.hover) r.setProperty('--tb-hover', t.hover);
+    if (t.accent) r.setProperty('--tb-accent', t.accent);
+  }
+
+  /* ---- boot ---- */
+  const init = tb.init() || {};
+  showContext = !init.settings || init.settings.showContextInTitle !== false;
+  ctx = init.context || ctx; unread = init.unread || 0; upd = init.update || null;
+  applyState(init.state); applyTheme(init.theme); paintContext(false); paintUnread(); paintUpdate();
+
+  tb.onState(applyState);
+  tb.onTheme(applyTheme);
+  tb.onContext(c => { ctx = c; paintContext(true); });
+  tb.onUnread(n => { unread = n; paintUnread(); });
+  tb.onUpdate(u => { upd = u; paintUpdate(); });
+  tb.onSettings(p => { showContext = p.settings.showContextInTitle !== false; paintContext(false); });
+})();
+</script>
+</body>
+</html>

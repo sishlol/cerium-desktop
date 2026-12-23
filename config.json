@@ -1,0 +1,5 @@
+{
+  "appName": "Cerium",
+  "appUrl": "https://ceriumchat.vercel.app/",
+  "_comment": "Live site the desktop app loads. Every Vercel deploy shows up automatically. Clear appUrl to run the bundled /web copy instead."
+}
