@@ -2,7 +2,7 @@
 
 # Cerium Desktop
 
-**The Windows desktop app for [Cerium](https://ceriumchat.vercel.app).**
+**The Windows desktop app for [Cerium](https://ceriumweb.vercel.app).**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6)
@@ -58,7 +58,7 @@ flash taskbar for notifications, show chat name in title bar, and keep Cerium up
 
 ## Install
 
-Download the latest `Cerium-Setup-x.y.z.exe` from [Releases](../../releases) and run it. It installs for your
+Download the latest `Cerium-Setup-1.0.4.exe` from [Releases](../../releases) and run it. It installs for your
 user account (no admin needed), adds Start menu and desktop shortcuts, and appears in **Settings > Apps**.
 Installing a newer version over an old one upgrades it in place and keeps your login and settings.
 
