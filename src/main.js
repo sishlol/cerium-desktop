@@ -11,17 +11,17 @@
  */
 const {
   app, BrowserWindow, WebContentsView, Tray, Menu, shell, ipcMain,
-  nativeImage, session, protocol, net, Notification, screen
+  nativeImage, session, protocol, net, Notification, screen, clipboard, dialog, globalShortcut
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
-const { Store } = require('./store');
+const { Store, DEFAULTS, SCHEMA, coerce } = require('./store');
 const config = require('../config.json');
 
 /* ------------------------------------------------------------------ constants */
-const TITLE_H = 36;
+const TITLE_HEIGHTS = { compact: 30, normal: 36, tall: 44 };
 const BG = '#181818';
 const PARTITION = 'persist:cerium';
 const WEB_ROOT = path.join(__dirname, '..', 'web');
@@ -29,10 +29,6 @@ const ASSETS = path.join(__dirname, 'assets');
 const BUNDLED_URL = 'cerium://app/index.html';
 // The web app is NOT part of the open-source desktop project. A /web folder is only used if someone adds one.
 const HAS_BUNDLE = fs.existsSync(path.join(WEB_ROOT, 'index.html'));
-const BOOLEAN_SETTINGS = [
-  'startWithWindows', 'startMinimized', 'closeToTray', 'hardwareAcceleration',
-  'alwaysOnTop', 'flashOnNotification', 'showContextInTitle', 'autoUpdate'
-];
 const ALLOWED_PERMISSIONS = new Set([
   'notifications', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'pointerLock'
 ]);
@@ -68,6 +64,11 @@ let webCheckedAt = 0;
 let updater = null;
 let upd = { state: 'idle', version: '', percent: 0, message: '' };
 let toastedVersion = '';
+let miniRestore = null;            // window bounds to go back to when mini mode ends
+let hotkeyFailed = false;
+let lastPageNotifyAt = 0;
+let pageLoadedAt = 0;
+const liveNotifications = new Map(); // keeps references so Windows click events still fire
 const launchedHidden = process.argv.includes('--hidden');
 
 /* ------------------------------------------------------------------- helpers */
@@ -115,7 +116,12 @@ function currentMeta() {
     packaged: app.isPackaged,
     mode: appMode(),
     liveUrl: liveUrl(),
-    customUrl: normalizeUrl(store.get('appUrl')) !== ''
+    customUrl: normalizeUrl(store.get('appUrl')) !== '',
+    dnd: dndActive(),
+    mini: !!miniRestore,
+    zoom: Math.round(Math.pow(1.2, store.get('zoomLevel') || 0) * 100),
+    hotkeyFailed,
+    notificationsSupported: Notification.isSupported()
   };
 }
 function updateStatus() { return { ...upd, current: app.getVersion(), web: webUpdateReady, mode: appMode() }; }
@@ -137,7 +143,7 @@ function visibleBoundsOk(w) {
 function layout() {
   if (!win || win.isDestroyed() || !appView) return;
   const [w, h] = win.getContentSize();
-  const th = win.isFullScreen() ? 0 : TITLE_H;
+  const th = win.isFullScreen() ? 0 : (TITLE_HEIGHTS[store.get('barHeight')] || 36);
   appView.setBounds({ x: 0, y: th, width: w, height: Math.max(0, h - th) });
 }
 function windowState() {
@@ -151,7 +157,7 @@ function windowState() {
 const pushState = () => sendTitlebar('state', windowState());
 
 function saveWindowState() {
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed() || miniRestore) return;
   const prev = store.get('window');
   const maximized = win.isMaximized();
   const next = maximized || win.isFullScreen() || win.isMinimized() ? { ...prev, maximized } : { ...win.getBounds(), maximized: false };
@@ -188,6 +194,8 @@ function createWindow(startHidden) {
   };
   if (visibleBoundsOk(w)) { opts.x = w.x; opts.y = w.y; }
   win = new BrowserWindow(opts);
+  miniRestore = null;
+  applyOpacity();
   if (w.maximized) win.maximize();
   if (store.get('alwaysOnTop')) win.setAlwaysOnTop(true);
   win.loadFile(path.join(__dirname, 'titlebar', 'index.html'));
@@ -212,7 +220,9 @@ function createWindow(startHidden) {
   layout();
   loadApp();
 
-  win.once('ready-to-show', () => { if (!startHidden) win.show(); pushState(); });
+  win.once('ready-to-show', () => { if (!startHidden) win.show(); pushState(); pushVisibility(); });
+  win.webContents.on('before-input-event', handleShortcut);
+  ['show', 'hide', 'minimize', 'restore'].forEach(ev => win.on(ev, pushVisibility));
   ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach(ev => win.on(ev, () => { layout(); pushState(); }));
   win.on('focus', () => {
     win.flashFrame(false); pushState();
@@ -239,8 +249,11 @@ function createWindow(startHidden) {
 function setupSession(ses) {
   if (ses.__cerium) return;
   ses.__cerium = true;
-  ses.setPermissionRequestHandler((wc, permission, cb) => cb(ALLOWED_PERMISSIONS.has(permission)));
-  ses.setPermissionCheckHandler((wc, permission) => ALLOWED_PERMISSIONS.has(permission));
+  // Camera and microphone (voice notes, calls) are granted to Cerium itself only, never to another origin.
+  const allowed = (permission, url) => ALLOWED_PERMISSIONS.has(permission) || (permission === 'media' && isInternal(url));
+  ses.setPermissionRequestHandler((wc, permission, cb, details) => cb(allowed(permission, (details && details.requestingUrl) || '')));
+  ses.setPermissionCheckHandler((wc, permission, origin) => allowed(permission, origin || ''));
+  ses.on('will-download', handleDownload);
 
   // Notifications go through the desktop's own notification API (more reliable than a service worker here).
   ses.webRequest.onBeforeRequest({ urls: ['*://*/sw.js', '*://*/sw.js?*'] }, (details, cb) => cb({ cancel: true }));
@@ -295,7 +308,10 @@ function wireAppContents(wc) {
       await wc.executeJavaScript(readInject('desktop-inject.js'));
     } catch (e) { console.error('inject failed', e); }
   });
+  wc.on('did-start-loading', () => { pageLoadedAt = 0; });
   wc.on('did-finish-load', () => {
+    pageLoadedAt = Date.now();
+    pushVisibility();
     wc.setZoomLevel(store.get('zoomLevel') || 0);
     if (isInternal(wc.getURL()) && appMode() === 'live') setTimeout(checkWeb, 3000);
   });
@@ -337,24 +353,37 @@ function wireAppContents(wc) {
     if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
 
-  wc.on('before-input-event', (e, input) => {
-    if (input.type !== 'keyDown') return;
-    const ctrl = input.control || input.meta;
-    const key = (input.key || '').toLowerCase();
-    if (key === 'f12' || (ctrl && input.shift && key === 'i')) { wc.toggleDevTools(); e.preventDefault(); }
-    else if (key === 'f5' || (ctrl && !input.shift && key === 'r')) { wc.reload(); e.preventDefault(); }
-    else if (ctrl && input.shift && key === 'r') { wc.reloadIgnoringCache(); e.preventDefault(); }
-    else if (key === 'f11') { if (win) win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
-    else if (ctrl && (key === '=' || key === '+')) { zoomBy(0.5); e.preventDefault(); }
-    else if (ctrl && key === '-') { zoomBy(-0.5); e.preventDefault(); }
-    else if (ctrl && key === '0') { setZoom(0); e.preventDefault(); }
-  });
+  wc.on('before-input-event', handleShortcut);
+  wc.on('found-in-page', (e, r) => sendTitlebar('find-result', { active: r.activeMatchOrdinal, total: r.matches }));
+}
+
+function handleShortcut(e, input) {
+  if (input.type !== 'keyDown') return;
+  const wc = wcOf(appView); if (!wc) return;
+  const ctrl = input.control || input.meta;
+  const key = (input.key || '').toLowerCase();
+  const run = fn => { e.preventDefault(); fn(); };
+  if (key === 'f12' || (ctrl && input.shift && key === 'i')) run(() => wc.toggleDevTools());
+  else if (key === 'f5' || (ctrl && !input.shift && key === 'r')) run(() => wc.reload());
+  else if (ctrl && input.shift && key === 'r') run(() => wc.reloadIgnoringCache());
+  else if (key === 'f11') run(() => { if (win) win.setFullScreen(!win.isFullScreen()); });
+  else if (ctrl && (key === '=' || key === '+')) run(() => zoomBy(0.5));
+  else if (ctrl && key === '-') run(() => zoomBy(-0.5));
+  else if (ctrl && key === '0') run(() => setZoom(0));
+  else if (ctrl && input.shift && key === 'f') run(openFind);
+  else if (ctrl && input.shift && key === 'm') run(toggleMini);
+  else if (ctrl && input.shift && key === 'd') run(toggleDnd);
+  else if (ctrl && input.shift && key === 'p') run(() => changeSetting('alwaysOnTop', !store.get('alwaysOnTop')));
+  else if (ctrl && input.shift && key === 's') run(() => screenshot('copy'));
+  else if (input.alt && key === 'arrowleft') run(() => goHistory(-1));
+  else if (input.alt && key === 'arrowright') run(() => goHistory(1));
 }
 
 function setZoom(level) {
   level = Math.max(-3, Math.min(5, level));
   store.set('zoomLevel', level);
   const wc = wcOf(appView); if (wc) wc.setZoomLevel(level);
+  broadcastSettings();
 }
 const zoomBy = d => setZoom((store.get('zoomLevel') || 0) + d);
 
@@ -379,6 +408,8 @@ function refreshTray() {
   if (!tray) return;
   const items = [
     { label: 'Open Cerium', click: showWindow },
+    { label: 'Do not disturb', submenu: dndMenu() },
+    { label: 'Mini mode', type: 'checkbox', checked: !!miniRestore, click: () => { showWindow(); toggleMini(); } },
     { type: 'separator' },
     { label: 'Start with Windows', type: 'checkbox', checked: !!store.get('startWithWindows'), click: m => changeSetting('startWithWindows', m.checked) },
     { label: 'Close to tray', type: 'checkbox', checked: !!store.get('closeToTray'), click: m => changeSetting('closeToTray', m.checked) },
@@ -400,7 +431,9 @@ function quitApp() { quitting = true; app.quit(); }
 /* -------------------------------------------------------------------- unread */
 function setUnread(n) {
   if (n === unread) return;
+  const grew = n > unread;
   unread = n;
+  if (grew) unreadFallback(n);
   sendTitlebar('unread', n);
   if (tray) tray.setToolTip(n ? `Cerium — ${n} unread` : 'Cerium');
   updateWindowTitle();
@@ -429,32 +462,289 @@ function broadcastSettings() {
   refreshTray();
 }
 function changeSetting(key, value) {
-  if (BOOLEAN_SETTINGS.includes(key)) {
-    value = !!value;
-  } else if (key === 'appUrl') {
+  if (key === 'appUrl') {
     const raw = String(value || '').trim();
     const norm = raw ? normalizeUrl(raw) : '';
     if (raw && !norm) return { ok: false, error: 'invalid-url' };
     value = norm;
+  } else if (Object.prototype.hasOwnProperty.call(SCHEMA, key)) {
+    value = coerce(key, value);
+    if (value === undefined) return { ok: false, error: 'invalid-value' };
   } else {
     return { ok: false, error: 'unknown-setting' };
   }
   const prev = store.get(key);
   store.set(key, value);
-
+  applySetting(key, value, prev);
+  broadcastSettings();
+  return { ok: true, settings: store.all(), meta: currentMeta() };
+}
+function applySetting(key, value, prev) {
   switch (key) {
     case 'startWithWindows':
     case 'startMinimized': applyLoginItem(); break;
-    case 'alwaysOnTop': if (win) win.setAlwaysOnTop(value); pushState(); break;
+    case 'alwaysOnTop': if (win) win.setAlwaysOnTop(value || !!miniRestore); pushState(); break;
     case 'showContextInTitle': updateWindowTitle(); break;
     case 'autoUpdate': scheduleUpdates(); break;
+    case 'barHeight': layout(); break;
+    case 'windowOpacity': applyOpacity(); break;
+    case 'hotkey': applyHotkey(); break;
     case 'appUrl':
       if (prev !== value) { webFingerprint = null; webUpdateReady = false; loadApp(); broadcastUpdate(); }
       break;
     default: break;
   }
+}
+function resetSettings() {
+  for (const key of Object.keys(SCHEMA)) {
+    const prev = store.get(key);
+    store.set(key, DEFAULTS[key]);
+    if (prev !== DEFAULTS[key] && key !== 'autoUpdate') applySetting(key, DEFAULTS[key], prev);
+  }
+  scheduleUpdates();
+  setZoom(0);
+}
+
+/* ------------------------------------------------------------- notifications */
+function dndActive() {
+  const until = store.get('dndUntil') || 0;
+  return until === -1 || until > Date.now();
+}
+function quietNow() {
+  if (!store.get('quietHours')) return false;
+  const mins = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+  const d = new Date(), now = d.getHours() * 60 + d.getMinutes();
+  const from = mins(store.get('quietFrom')), to = mins(store.get('quietTo'));
+  return from <= to ? now >= from && now < to : now >= from || now < to;
+}
+function setDnd(until) {
+  store.set('dndUntil', until);
   broadcastSettings();
-  return { ok: true, settings: store.all(), meta: currentMeta() };
+}
+const toggleDnd = () => setDnd(dndActive() ? 0 : -1);
+function dndMenu() {
+  const tomorrow = () => { const d = new Date(); d.setDate(d.getDate() + (d.getHours() >= 8 ? 1 : 0)); d.setHours(8, 0, 0, 0); return d.getTime(); };
+  return [
+    { label: 'Off', type: 'radio', checked: !dndActive(), click: () => setDnd(0) },
+    { label: 'For 30 minutes', click: () => setDnd(Date.now() + 30 * 60000) },
+    { label: 'For 1 hour', click: () => setDnd(Date.now() + 60 * 60000) },
+    { label: 'Until 8:00 in the morning', click: () => setDnd(tomorrow()) },
+    { label: 'Until I turn it off', type: 'radio', checked: store.get('dndUntil') === -1, click: () => setDnd(-1) }
+  ];
+}
+async function notificationIcon(url) {
+  const fallback = path.join(ASSETS, 'icon.png');
+  try {
+    if (!url) return fallback;
+    const abs = new URL(url, liveUrl() || BUNDLED_URL).toString();
+    if (abs.startsWith('data:image/')) return nativeImage.createFromDataURL(abs);
+    if (!/^https?:/.test(abs)) return fallback;
+    const r = await net.fetch(abs, { signal: AbortSignal.timeout(2500) });
+    const img = nativeImage.createFromBuffer(Buffer.from(await r.arrayBuffer()));
+    return img.isEmpty() ? fallback : img;
+  } catch (e) { return fallback; }
+}
+function flashIfAway() {
+  if (win && store.get('flashOnNotification') && !win.isFocused() && win.isVisible()) win.flashFrame(true);
+}
+function presentNotification({ title, body, icon, silent, onClick, onClose }) {
+  if (!Notification.isSupported()) return null;
+  const n = new Notification({ title, body, icon, silent });
+  n.on('click', () => { showWindow(); if (onClick) onClick(); });
+  n.on('close', () => { if (onClose) onClose(); });
+  n.on('failed', (e, err) => console.error('notification failed', err));
+  n.show();
+  return n;
+}
+async function pageNotification(data) {
+  lastPageNotifyAt = Date.now();
+  if (!store.get('notifications') || dndActive() || quietNow()) return;
+  if (store.get('notifyOnlyUnfocused') && win && win.isFocused()) return;
+  const preview = store.get('notifyPreview');
+  const icon = await notificationIcon(preview ? data.icon : '');
+  const key = data.tag || data.id;
+  const old = liveNotifications.get(key);
+  if (old) old.close();
+  const n = presentNotification({
+    title: preview ? data.title : 'Cerium',
+    body: preview ? data.body : 'New message',
+    icon,
+    silent: data.silent || !store.get('notifySound'),
+    onClick: () => sendApp('native', { type: 'notification-click', id: data.id }),
+    onClose: () => { if (liveNotifications.get(key) === n) liveNotifications.delete(key); }
+  });
+  if (!n) return;
+  liveNotifications.set(key, n);
+  if (liveNotifications.size > 30) liveNotifications.delete(liveNotifications.keys().next().value);
+  flashIfAway();
+}
+/* If the unread count goes up and the page raised no notification itself, raise one. */
+function unreadFallback(n) {
+  if (!pageLoadedAt || Date.now() - pageLoadedAt < 8000) return;
+  setTimeout(() => {
+    if (!store.get('notifications') || !store.get('notifyUnreadFallback')) return;
+    if (unread < n || Date.now() - lastPageNotifyAt < 6000 || dndActive() || quietNow()) return;
+    if (!win || win.isFocused()) return;
+    pageNotification({ id: 'unread', tag: 'unread', title: 'Cerium', body: n === 1 ? 'You have 1 unread message' : `You have ${n} unread messages` });
+  }, 2500);
+}
+function testNotification() {
+  presentNotification({
+    title: 'Cerium notifications work', body: 'Click this to bring Cerium to the front.',
+    icon: path.join(ASSETS, 'icon.png'), silent: !store.get('notifySound')
+  });
+}
+function pushVisibility() {
+  if (!win || win.isDestroyed()) return;
+  sendApp('native', { type: 'visibility', hidden: !win.isVisible() || win.isMinimized() });
+}
+
+/* --------------------------------------------------------------------- tools */
+function applyOpacity() {
+  if (win && !win.isDestroyed()) win.setOpacity((store.get('windowOpacity') || 100) / 100);
+}
+function applyHotkey() {
+  globalShortcut.unregisterAll();
+  hotkeyFailed = false;
+  const key = store.get('hotkey');
+  if (!key || key === 'off') return;
+  hotkeyFailed = !globalShortcut.register(key, () => {
+    if (win && win.isVisible() && win.isFocused()) { if (store.get('closeToTray')) win.hide(); else win.minimize(); }
+    else showWindow();
+  });
+}
+function toggleMini() {
+  if (!win || win.isDestroyed()) return;
+  if (miniRestore) {
+    const r = miniRestore; miniRestore = null;
+    win.setMinimumSize(900, 560);
+    win.setBounds(r.bounds);
+    if (r.maximized) win.maximize();
+    win.setAlwaysOnTop(!!store.get('alwaysOnTop'));
+  } else {
+    if (win.isFullScreen()) win.setFullScreen(false);
+    const maximized = win.isMaximized();
+    if (maximized) win.unmaximize();
+    saveWindowState();
+    miniRestore = { bounds: win.getBounds(), maximized };
+    const area = screen.getDisplayMatching(miniRestore.bounds).workArea;
+    const width = 420, height = Math.min(680, area.height - 32);
+    win.setMinimumSize(360, 480);
+    win.setBounds({ x: area.x + area.width - width - 16, y: area.y + area.height - height - 16, width, height });
+    win.setAlwaysOnTop(true);
+  }
+  layout(); pushState(); broadcastSettings();
+}
+function goHistory(dir) {
+  const h = wcOf(appView) && appView.webContents.navigationHistory;
+  if (!h) return;
+  const i = h.getActiveIndex() + dir;
+  const entry = i >= 0 && i < h.length() ? h.getEntryAtIndex(i) : null;
+  if (entry && isInternal(entry.url)) h.goToIndex(i);
+}
+function openFind() {
+  const w = tbContents(); if (!w || (win && win.isFullScreen())) return;
+  w.focus();
+  sendTitlebar('find-open');
+}
+function uniquePath(dir, name) {
+  const { name: base, ext } = path.parse(path.basename(name) || 'download');
+  let file = path.join(dir, base + ext);
+  for (let i = 1; fs.existsSync(file); i++) file = path.join(dir, `${base} (${i})${ext}`);
+  return file;
+}
+function handleDownload(e, item) {
+  if (!store.get('askWhereToSave')) item.setSavePath(uniquePath(app.getPath('downloads'), item.getFilename()));
+  item.on('updated', () => {
+    const total = item.getTotalBytes();
+    if (win && total > 0) win.setProgressBar(item.getReceivedBytes() / total);
+  });
+  item.once('done', (ev, state) => {
+    if (win) win.setProgressBar(-1);
+    if (state !== 'completed' || !store.get('notifications') || dndActive()) return;
+    const file = item.getSavePath();
+    const n = presentNotification({ title: 'Download complete', body: path.basename(file), icon: path.join(ASSETS, 'icon.png'), silent: true });
+    if (n) { n.removeAllListeners('click'); n.on('click', () => shell.showItemInFolder(file)); liveNotifications.set('dl:' + file, n); }
+  });
+}
+async function screenshot(mode) {
+  const wc = wcOf(appView); if (!wc) return;
+  try {
+    const img = await wc.capturePage();
+    if (mode === 'copy') {
+      clipboard.writeImage(img);
+      sendTitlebar('flash-message', 'Screenshot copied');
+    } else {
+      const dir = path.join(app.getPath('pictures'), 'Cerium');
+      fs.mkdirSync(dir, { recursive: true });
+      const file = uniquePath(dir, `Cerium ${new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-')}.png`);
+      fs.writeFileSync(file, img.toPNG());
+      shell.showItemInFolder(file);
+    }
+  } catch (e) { sendTitlebar('flash-message', 'Screenshot failed'); }
+}
+async function clearCacheAndReload() {
+  const wc = wcOf(appView); if (!wc) return;
+  await wc.session.clearCache();          // cache only: sign-in and site data are kept
+  wc.reloadIgnoringCache();
+}
+function showShortcuts() {
+  dialog.showMessageBox(win, {
+    type: 'none', title: 'Keyboard shortcuts', message: 'Cerium keyboard shortcuts', buttons: ['Close'],
+    detail: ['Ctrl+Shift+F   Find on page', 'Ctrl+Shift+M   Mini mode', 'Ctrl+Shift+D   Do not disturb',
+      'Ctrl+Shift+P   Always on top', 'Ctrl+Shift+S   Copy screenshot', 'Alt+Left / Right   Back / forward',
+      'Ctrl+R or F5   Reload', 'Ctrl+Shift+R   Reload, ignoring cache', 'F11   Full screen', 'Ctrl + / - / 0   Zoom'].join('\n')
+  });
+}
+function showMainMenu() {
+  Menu.buildFromTemplate([
+    { label: 'Back', accelerator: 'Alt+Left', click: () => goHistory(-1) },
+    { label: 'Forward', accelerator: 'Alt+Right', click: () => goHistory(1) },
+    { label: 'Reload', accelerator: 'Ctrl+R', click: () => runAction('reload') },
+    { label: 'Clear cache and reload', click: () => runAction('clear-cache') },
+    { type: 'separator' },
+    { label: 'Find on page…', accelerator: 'Ctrl+Shift+F', click: openFind },
+    { label: 'Zoom', submenu: [
+      { label: 'Zoom in', accelerator: 'Ctrl+Plus', click: () => zoomBy(0.5) },
+      { label: 'Zoom out', accelerator: 'Ctrl+-', click: () => zoomBy(-0.5) },
+      { label: `Reset (now ${currentMeta().zoom}%)`, accelerator: 'Ctrl+0', click: () => setZoom(0) }
+    ] },
+    { label: 'Screenshot', submenu: [
+      { label: 'Copy to clipboard', accelerator: 'Ctrl+Shift+S', click: () => screenshot('copy') },
+      { label: 'Save to Pictures', click: () => screenshot('save') }
+    ] },
+    { type: 'separator' },
+    { label: 'Mini mode', accelerator: 'Ctrl+Shift+M', type: 'checkbox', checked: !!miniRestore, click: toggleMini },
+    { label: 'Always on top', accelerator: 'Ctrl+Shift+P', type: 'checkbox', checked: !!store.get('alwaysOnTop'), click: m => changeSetting('alwaysOnTop', m.checked) },
+    { label: 'Full screen', accelerator: 'F11', click: () => win.setFullScreen(!win.isFullScreen()) },
+    { label: 'Do not disturb', submenu: dndMenu() },
+    { type: 'separator' },
+    { label: 'Open downloads folder', click: () => runAction('open-downloads') },
+    { label: 'Send test notification', click: testNotification },
+    { label: 'Keyboard shortcuts', click: showShortcuts },
+    { label: 'Check for updates', click: () => checkForUpdates(true) },
+    { type: 'separator' },
+    { label: `Cerium ${app.getVersion()}`, enabled: false },
+    { label: 'Quit Cerium', click: quitApp }
+  ]).popup({ window: win });
+}
+function runAction(name) {
+  switch (name) {
+    case 'menu': showMainMenu(); break;
+    case 'reload': { const wc = wcOf(appView); if (wc) wc.reload(); break; }
+    case 'clear-cache': clearCacheAndReload().catch(() => {}); break;
+    case 'find': openFind(); break;
+    case 'pin': changeSetting('alwaysOnTop', !store.get('alwaysOnTop')); break;
+    case 'dnd': toggleDnd(); break;
+    case 'screenshot': screenshot('copy'); break;
+    case 'mini': toggleMini(); break;
+    case 'zoom-reset': setZoom(0); break;
+    case 'open-downloads': shell.openPath(app.getPath('downloads')); break;
+    case 'test-notification': testNotification(); break;
+    case 'shortcuts': showShortcuts(); break;
+    case 'reset-settings': resetSettings(); broadcastSettings(); break;
+    default: break;
+  }
 }
 
 /* ------------------------------------------------- web (deploy) update checks */
@@ -605,9 +895,24 @@ ipcMain.on('app:theme', (e, t) => {
   sendTitlebar('theme', clean);
 });
 ipcMain.on('app:show-window', e => { if (fromApp(e)) showWindow(); });
-ipcMain.on('app:notified', e => {
-  if (!fromApp(e) || !win || !store.get('flashOnNotification')) return;
-  if (!win.isFocused() && win.isVisible()) win.flashFrame(true);
+ipcMain.on('app:notify', (e, d) => {
+  if (!fromApp(e) || !isInternal(e.sender.getURL()) || !d || typeof d !== 'object') return;
+  const str = (v, max) => String(v == null ? '' : v).slice(0, max);
+  pageNotification({
+    id: str(d.id, 64), tag: str(d.tag, 120), title: str(d.title, 120) || 'Cerium', body: str(d.body, 300),
+    icon: str(d.icon, 100000), silent: !!d.silent
+  }).catch(err => console.error('notification failed', err));
+});
+ipcMain.on('app:action', (e, name) => { if (fromApp(e) || fromTitlebar(e)) runAction(String(name)); });
+ipcMain.on('find:query', (e, text, forward, next) => {
+  const wc = wcOf(appView); if (!fromTitlebar(e) || !wc) return;
+  text = String(text || '').slice(0, 200);
+  if (text) wc.findInPage(text, { forward: forward !== false, findNext: !next });
+  else { wc.stopFindInPage('clearSelection'); sendTitlebar('find-result', { active: 0, total: 0 }); }
+});
+ipcMain.on('find:close', e => {
+  const wc = wcOf(appView); if (!fromTitlebar(e) || !wc) return;
+  wc.stopFindInPage('clearSelection'); wc.focus();
 });
 ipcMain.on('app:retry-load', e => { if (fromApp(e)) loadApp(); });
 ipcMain.on('app:relaunch', e => {
@@ -621,8 +926,13 @@ ipcMain.on('update:install', e => { if (fromApp(e) || fromTitlebar(e)) installUp
 ipcMain.on('update:apply-web', e => { if (fromApp(e) || fromTitlebar(e)) applyWebUpdate(); });
 
 /* -------------------------------------------------------------------- start */
-app.on('second-instance', () => showWindow());
+app.on('second-instance', (e, argv) => {
+  if (argv.includes('--quit')) return quitApp();
+  if (argv.includes('--dnd-toggle')) return toggleDnd();
+  showWindow();
+});
 app.on('before-quit', () => { quitting = true; store.flush(); });
+app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('activate', () => showWindow());
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
@@ -631,6 +941,13 @@ app.whenReady().then(() => {
   createWindow(launchedHidden && !!store.get('startMinimized'));
   createTray();
   applyLoginItem();
+  applyHotkey();
+  if (process.platform === 'win32' && app.isPackaged) {
+    const task = (arg, title) => ({ program: process.execPath, arguments: arg, iconPath: process.execPath, iconIndex: 0, title, description: title });
+    app.setUserTasks([task('--dnd-toggle', 'Toggle do not disturb'), task('--quit', 'Quit Cerium')]);
+  }
+  // Clear an expired "do not disturb" so the bell updates by itself.
+  setInterval(() => { if (store.get('dndUntil') > 0 && !dndActive()) setDnd(0); }, 15000);
   setupUpdater();
   if (!updater) { clearInterval(updateTimer); if (store.get('autoUpdate')) updateTimer = setInterval(checkWeb, WEB_POLL_MS); }
 });

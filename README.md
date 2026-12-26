@@ -46,10 +46,24 @@ flash taskbar for notifications, show chat name in title bar, and keep Cerium up
 - Right-click menus for text, links and images, with spell-check suggestions
 - Offline page that reconnects on its own
 
+## New in 1.1.0
+
+- Real Windows notifications (including ones the site sends through a service worker), do not disturb, quiet hours, private previews
+- Window bar options: height, button style and side, chat name position, colour, clock, accent line, quick buttons
+- "More" menu, find on page, screenshots, mini mode, global show/hide shortcut, window opacity, download options
+- Fixed: window buttons moving to the middle when the chat name was hidden
+- Desktop-side repair for the theme preset previews
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
 | --- | --- |
+| `Ctrl+Shift+F` | Find on page |
+| `Ctrl+Shift+M` | Mini mode |
+| `Ctrl+Shift+D` | Do not disturb |
+| `Ctrl+Shift+P` | Always on top |
+| `Ctrl+Shift+S` | Copy screenshot |
+| `Alt+Left` / `Alt+Right` | Back / forward |
 | `F12` or `Ctrl+Shift+I` | Developer tools |
 | `Ctrl+R` / `F5` | Reload |
 | `Ctrl+Shift+R` | Reload, ignoring cache |
@@ -58,7 +72,7 @@ flash taskbar for notifications, show chat name in title bar, and keep Cerium up
 
 ## Install
 
-Download the latest `Cerium-Setup-1.0.4.exe` from [Releases](../../releases) and run it. It installs for your
+Download the latest `Cerium-Setup-1.1.0.exe` from [Releases](../../releases) and run it. It installs for your
 user account (no admin needed), adds Start menu and desktop shortcuts, and appears in **Settings > Apps**.
 Installing a newer version over an old one upgrades it in place and keeps your login and settings.
 
@@ -115,3 +129,12 @@ Cerium and to GitHub when checking for updates.
 ## License
 
 [MIT](LICENSE) © Eightey Inc.
+
+## Building the one-click installer without electron-builder's installer
+
+`build/installer.nsi` also removes earlier Cerium installs. After `npx electron-builder --win --dir`:
+
+```
+cd build
+makensis -DVERSION=1.1.0 -DOUTFILE=../dist/Cerium-Setup-1.1.0.exe -DPLUGINS=<folder containing WinShell.dll> installer.nsi
+```

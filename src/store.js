@@ -12,11 +12,65 @@ const DEFAULTS = {
   flashOnNotification: true,
   showContextInTitle: true,
   autoUpdate: true,
+  // window bar
+  barHeight: 'normal',
+  barStyle: 'rounded',
+  barSide: 'right',
+  barTitleAlign: 'center',
+  barShowLogo: true,
+  barShowName: true,
+  barShowReload: true,
+  barShowFind: true,
+  barShowPin: true,
+  barShowDnd: true,
+  barShowShot: false,
+  barShowClock: false,
+  barAccentLine: false,
+  barColorMode: 'theme',
+  barColor: '#181818',
+  // notifications
+  notifications: true,
+  notifySound: true,
+  notifyPreview: true,
+  notifyOnlyUnfocused: true,
+  notifyUnreadFallback: true,
+  quietHours: false,
+  quietFrom: '22:00',
+  quietTo: '07:00',
+  dndUntil: 0,            // 0 = off, -1 = until turned off, otherwise a timestamp
+  // window extras
+  windowOpacity: 100,
+  hotkey: 'off',
+  askWhereToSave: true,
   appUrl: '',
   zoomLevel: 0,
   trayHintShown: false,
   window: { width: 1280, height: 820, x: undefined, y: undefined, maximized: false }
 };
+
+/* What the settings screen is allowed to change, and which values are valid. */
+const SCHEMA = {};
+for (const [k, v] of Object.entries(DEFAULTS)) if (typeof v === 'boolean' && k !== 'trayHintShown') SCHEMA[k] = 'bool';
+Object.assign(SCHEMA, {
+  barHeight: ['compact', 'normal', 'tall'],
+  barStyle: ['rounded', 'windows', 'mac'],
+  barSide: ['right', 'left'],
+  barTitleAlign: ['center', 'left'],
+  barColorMode: ['theme', 'custom'],
+  barColor: /^#[0-9a-f]{6}$/i,
+  quietFrom: /^([01]\d|2[0-3]):[0-5]\d$/,
+  quietTo: /^([01]\d|2[0-3]):[0-5]\d$/,
+  hotkey: ['off', 'Control+Alt+C', 'Control+Shift+Space', 'Alt+Shift+C'],
+  windowOpacity: { min: 70, max: 100 }
+});
+function coerce(key, value) {
+  const rule = SCHEMA[key];
+  if (rule === 'bool') return !!value;
+  if (Array.isArray(rule)) return rule.includes(value) ? value : undefined;
+  if (rule instanceof RegExp) return rule.test(String(value)) ? String(value) : undefined;
+  if (rule && Number.isFinite(Number(value))) return Math.round(Math.max(rule.min, Math.min(rule.max, Number(value))));
+  return undefined;
+}
 
 class Store {
   constructor() {
@@ -47,4 +101,4 @@ class Store {
   }
 }
 
-module.exports = { Store, DEFAULTS };
+module.exports = { Store, DEFAULTS, SCHEMA, coerce };

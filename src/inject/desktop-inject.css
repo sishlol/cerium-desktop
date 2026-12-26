@@ -2,3 +2,22 @@
 .cd-sec-wrap .re-perm .btn { flex-shrink: 0; }
 .cd-sec-wrap .field input { min-width: 0; }
 .cd-sec-wrap .field label small { text-transform: none; letter-spacing: 0; }
+.cd-sec-wrap .cd-input {
+  flex-shrink: 0; background: var(--bg, #181818); color: var(--text, #f2f2f3); border: 1px solid var(--border, #333);
+  border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; max-width: 46%;
+}
+.cd-sec-wrap input[type="color"] { width: 46px; height: 32px; padding: 3px; cursor: pointer; }
+.cd-sec-wrap input[type="range"] { width: 150px; padding: 0; border: 0; accent-color: var(--accent, #3461ee); }
+.cd-sec-wrap .cd-btn {
+  flex-shrink: 0; background: transparent; color: var(--text, #f2f2f3); border: 1px solid var(--border, #333);
+  border-radius: 8px; padding: 6px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.cd-sec-wrap .cd-btn:hover { background: var(--glass-hi, rgba(127,127,127,.15)); }
+
+/* Theme preset cards with the previews drawn by the desktop app */
+.cd-card { height: auto !important; min-height: 0 !important; display: flex !important; flex-direction: column !important; align-items: stretch !important; gap: 8px !important; padding: 8px !important; }
+.cd-card > .cd-hide { display: none !important; }
+.cd-preview { display: flex; height: 56px; flex-shrink: 0; border: 1px solid; border-radius: 7px; overflow: hidden; pointer-events: none; }
+.cd-preview > span { display: flex; flex-direction: column; gap: 6px; padding: 8px 7px; }
+.cd-preview > span:first-child { width: 30%; }
+.cd-preview > span:last-child { flex: 1; }

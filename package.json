@@ -1,7 +1,7 @@
 {
   "name": "cerium-desktop",
   "productName": "Cerium",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "description": "Cerium desktop app",
   "author": "Eightey Inc.",
   "main": "src/main.js",

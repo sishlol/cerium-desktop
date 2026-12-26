@@ -13,6 +13,7 @@
     --tb-hover: rgba(255,255,255,.08);
     --tb-accent: #3461ee;
     --tb-close: #ee2b3f;
+    --h: 36px;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; overflow: hidden; background: var(--tb-bg); }
@@ -21,83 +22,145 @@
     font-size: 12.5px; color: var(--tb-fg);
     -webkit-font-smoothing: antialiased; user-select: none; cursor: default;
   }
+  /* Every area has a fixed column, so hiding one can never move another. */
   .bar {
-    height: 36px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
-    background: var(--tb-bg); border-bottom: 1px solid var(--tb-border);
+    position: relative; height: var(--h); display: grid; grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+    align-items: center; background: var(--tb-bg); border-bottom: 1px solid var(--tb-border);
     -webkit-app-region: drag; transition: background .25s;
   }
-  .left, .right { display: flex; align-items: center; min-width: 0; }
-  .left { gap: 8px; padding-left: 12px; }
-  .right { justify-content: flex-end; gap: 8px; padding-right: 6px; }
+  .left { grid-column: 1; grid-row: 1; justify-self: start; gap: 8px; padding-left: 12px; }
+  .mid { grid-column: 2; grid-row: 1; display: flex; justify-content: center; min-width: 0; padding: 0 8px; }
+  .right { grid-column: 3; grid-row: 1; justify-self: end; gap: 6px; }
+  .left, .right { display: flex; align-items: center; height: 100%; }
+  body.align-left .bar { grid-template-columns: max-content minmax(0, 1fr) max-content; }
+  body.align-left .mid { justify-content: flex-start; padding-left: 14px; }
+  body.accent-line .bar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--tb-accent); }
 
   .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .1px; }
   .brand img { width: 16px; height: 12px; object-fit: contain; display: block; opacity: .95; }
+  [hidden] { display: none !important; }
+  body.light-bar .brand img { filter: invert(.9); }
   .unread {
-    display: none; min-width: 18px; height: 16px; padding: 0 5px; border-radius: 8px;
+    min-width: 18px; height: 16px; padding: 0 5px; border-radius: 8px; display: inline-flex;
     background: var(--tb-accent); color: #fff; font-size: 10.5px; font-weight: 700;
     align-items: center; justify-content: center; line-height: 1;
   }
-  .unread.on { display: inline-flex; }
+  .clock { color: var(--tb-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-  .ctx {
-    display: flex; align-items: center; gap: 8px; max-width: min(46vw, 560px); min-width: 0;
-    padding: 0 12px; height: 24px; border-radius: 12px; transition: opacity .15s ease;
-  }
-  .ctx.hide { display: none; }
+  .ctx { display: flex; align-items: center; gap: 8px; max-width: min(34vw, 520px); min-width: 0; height: 24px; transition: opacity .15s ease; }
   .ctx svg { width: 14px; height: 14px; flex-shrink: 0; fill: none; stroke: var(--tb-dim); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .ctx .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ctx .s { color: var(--tb-dim); white-space: nowrap; flex-shrink: 0; font-size: 12px; }
   .ctx .s:not(:empty)::before { content: "·"; margin-right: 8px; }
   .ctx.swap { opacity: 0; }
 
+  .find { display: flex; align-items: center; gap: 4px; -webkit-app-region: no-drag; }
+  .find input {
+    width: min(26vw, 240px); height: 24px; border-radius: 7px; border: 1px solid var(--tb-border); background: var(--tb-hover);
+    color: var(--tb-fg); font: inherit; padding: 0 8px; outline: none;
+  }
+  .find input:focus { border-color: var(--tb-accent); }
+  .find .count { color: var(--tb-dim); font-size: 11.5px; min-width: 40px; text-align: center; }
+  .find button { width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: var(--tb-fg); font: inherit; cursor: pointer; }
+  .find button:hover { background: var(--tb-hover); }
+
   .pill {
-    display: none; -webkit-app-region: no-drag; height: 22px; padding: 0 10px; border-radius: 11px;
+    display: inline-flex; -webkit-app-region: no-drag; height: 22px; padding: 0 10px; border-radius: 11px;
     border: 1px solid color-mix(in srgb, var(--tb-accent) 55%, transparent);
     background: color-mix(in srgb, var(--tb-accent) 20%, transparent);
     color: var(--tb-fg); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
     align-items: center; gap: 6px;
   }
-  .pill.on { display: inline-flex; }
   .pill:hover { background: color-mix(in srgb, var(--tb-accent) 34%, transparent); }
   .pill.static { cursor: default; opacity: .85; }
+  .pill.warn { border-color: #d97706; background: rgba(217,119,6,.2); }
   .pill svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-  .controls { display: flex; align-items: center; gap: 2px; -webkit-app-region: no-drag; }
-  .btn {
-    width: 38px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: var(--tb-fg);
+  .tools, .controls { display: flex; align-items: center; gap: 2px; -webkit-app-region: no-drag; }
+  .controls { height: 100%; }
+  .right .controls { padding-right: 6px; }
+  .tool, .btn {
+    width: 30px; height: min(26px, calc(var(--h) - 6px)); border: 0; border-radius: 7px; background: transparent; color: var(--tb-fg);
     display: grid; place-items: center; cursor: default; transition: background .12s, color .12s;
   }
+  .btn { width: 38px; }
+  .tool svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   .btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
-  .btn:hover { background: var(--tb-hover); }
+  .tool { opacity: .8; }
+  .tool:hover, .btn:hover { background: var(--tb-hover); opacity: 1; }
+  .tool.on { background: color-mix(in srgb, var(--tb-accent) 28%, transparent); opacity: 1; }
   .btn:active { background: color-mix(in srgb, var(--tb-fg) 16%, transparent); }
   .btn.close:hover { background: var(--tb-close); color: #fff; }
   .btn.close:active { background: color-mix(in srgb, var(--tb-close) 80%, #000); color: #fff; }
-  .btn .restore { display: none; }
+  .btn .restore, body.max .btn .maximize { display: none; }
   body.max .btn .restore { display: block; }
-  body.max .btn .maximize { display: none; }
 
-  body.inactive .brand, body.inactive .ctx .t, body.inactive .btn { opacity: .55; }
+  /* Windows style */
+  body.style-windows .controls { gap: 0; padding: 0; }
+  body.style-windows .btn { width: 46px; height: 100%; border-radius: 0; }
+
+  /* Mac style: coloured dots, symbols on hover */
+  body.style-mac .controls { gap: 2px; padding: 0 8px; }
+  body.style-mac .btn { width: 20px; height: 20px; background: transparent; position: relative; }
+  body.style-mac .btn::before { content: ""; position: absolute; width: 12px; height: 12px; border-radius: 50%; }
+  body.style-mac .btn.close::before { background: #ff5f57; }
+  body.style-mac #b-min::before { background: #febc2e; }
+  body.style-mac #b-max::before { background: #28c840; }
+  body.style-mac .btn svg { position: relative; width: 9px; height: 9px; stroke-width: 1.8; color: rgba(0,0,0,.65); opacity: 0; }
+  body.style-mac .controls:hover .btn svg { opacity: 1; }
+  body.style-mac.inactive .btn::before { background: #777 !important; }
+
+  /* Buttons on the left */
+  body.side-left .left { padding-left: 0; }
+  body.side-left .left .controls { padding-left: 4px; }
+  body.side-left.style-windows .left .controls { padding-left: 0; }
+  body.side-left.style-mac .left .controls { padding-left: 8px; }
+  body.side-left .b-close-el { order: -1; }
+  body.side-left .right { padding-right: 8px; }
+
+  body.inactive .brand, body.inactive .ctx .t, body.inactive .btn, body.inactive .tool { opacity: .55; }
   body.inactive .ctx .s { opacity: .6; }
-  @media (max-width: 760px) { .ctx .s { display: none; } }
+  @media (max-width: 1000px) { .ctx .s, .clock { display: none; } }
+  @media (max-width: 620px) { .brand span, .mid .ctx, .tools .optional { display: none !important; } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body class="inactive">
   <div class="bar" id="bar">
-    <div class="left">
-      <div class="brand"><img src="logo.png" alt="" draggable="false"><span>Cerium</span></div>
-      <span class="unread" id="unread">0</span>
+    <div class="left" id="left">
+      <div class="brand"><img id="logo" src="logo.png" alt="" draggable="false"><span id="appname">Cerium</span></div>
+      <span class="unread" id="unread" hidden>0</span>
+      <span class="clock" id="clock" hidden></span>
     </div>
 
-    <div class="ctx hide" id="ctx" aria-live="polite">
-      <svg id="ctx-icon" viewBox="0 0 24 24"></svg>
-      <span class="t" id="ctx-title"></span>
-      <span class="s" id="ctx-sub"></span>
+    <div class="mid">
+      <div class="ctx" id="ctx" aria-live="polite" hidden>
+        <svg id="ctx-icon" viewBox="0 0 24 24"></svg>
+        <span class="t" id="ctx-title"></span>
+        <span class="s" id="ctx-sub"></span>
+      </div>
+      <div class="find" id="find" hidden>
+        <input id="find-input" type="text" placeholder="Find on page" spellcheck="false" aria-label="Find on page">
+        <span class="count" id="find-count"></span>
+        <button type="button" id="find-prev" title="Previous (Shift+Enter)">↑</button>
+        <button type="button" id="find-next" title="Next (Enter)">↓</button>
+        <button type="button" id="find-x" title="Close (Esc)">✕</button>
+      </div>
     </div>
 
-    <div class="right">
-      <button class="pill" id="pill" type="button"></button>
-      <div class="controls">
+    <div class="right" id="right">
+      <span class="pill warn static" id="offline" hidden>Offline</span>
+      <button class="pill" id="zoom" type="button" title="Reset zoom" hidden></button>
+      <button class="pill" id="pill" type="button" hidden></button>
+      <div class="tools">
+        <button class="tool optional" id="t-reload" data-act="reload" title="Reload (Ctrl+R)" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg></button>
+        <button class="tool optional" id="t-find" data-act="find" title="Find on page (Ctrl+Shift+F)" aria-label="Find on page"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
+        <button class="tool optional" id="t-shot" data-act="screenshot" title="Copy screenshot (Ctrl+Shift+S)" aria-label="Copy screenshot"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.2"/></svg></button>
+        <button class="tool" id="t-pin" data-act="pin" title="Always on top (Ctrl+Shift+P)" aria-label="Always on top"><svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3z"/><path d="M12 15v6"/></svg></button>
+        <button class="tool" id="t-dnd" data-act="dnd" title="Do not disturb (Ctrl+Shift+D)" aria-label="Do not disturb"></button>
+        <button class="tool" id="t-menu" data-act="menu" title="More" aria-label="More"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg></button>
+      </div>
+      <div class="controls" id="controls">
         <button class="btn" id="b-min" type="button" aria-label="Minimize" title="Minimize">
           <svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg>
         </button>
@@ -105,7 +168,7 @@
           <svg class="maximize" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1.6"/></svg>
           <svg class="restore" viewBox="0 0 12 12"><rect x="2" y="3.6" width="6.4" height="6.4" rx="1.4"/><path d="M4 3.6V3a1.2 1.2 0 0 1 1.2-1.2H9A1.2 1.2 0 0 1 10.2 3v3.8A1.2 1.2 0 0 1 9 8H8.4"/></svg>
         </button>
-        <button class="btn close" id="b-close" type="button" aria-label="Close" title="Close">
+        <button class="btn close b-close-el" id="b-close" type="button" aria-label="Close" title="Close">
           <svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
         </button>
       </div>
@@ -123,26 +186,89 @@
     dm: '<path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/>',
     auth: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'
   };
-  let showContext = true, ctx = { kind: 'home', title: '', sub: '' }, unread = 0, upd = null;
+  const BELL = '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/></svg>';
+  const BELL_OFF = '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4M4 3l16 18"/></svg>';
+  let settings = {}, meta = {}, theme = null, ctx = { kind: 'home', title: '', sub: '' }, unread = 0, upd = null, finding = false;
 
-  /* ---- window controls ---- */
+  /* ---- window controls and tool buttons ---- */
   $('b-min').onclick = () => tb.minimize();
   $('b-max').onclick = () => tb.toggleMax();
   $('b-close').onclick = () => tb.close();
+  document.querySelectorAll('[data-act]').forEach(b => { b.onclick = () => tb.action(b.dataset.act); });
+  $('zoom').onclick = () => tb.action('zoom-reset');
 
   function applyState(s) {
     if (!s) return;
     document.body.classList.toggle('max', !!s.maximized);
     document.body.classList.toggle('inactive', !s.focused);
+    $('t-pin').classList.toggle('on', !!s.alwaysOnTop);
     const m = $('b-max'); const label = s.maximized ? 'Restore' : 'Maximize';
     m.title = label; m.setAttribute('aria-label', label);
   }
 
+  /* ---- settings -> how the bar looks ---- */
+  function applySettings() {
+    const s = settings, b = document.body.classList;
+    const heights = { compact: 30, normal: 36, tall: 44 };
+    document.documentElement.style.setProperty('--h', (heights[s.barHeight] || 36) + 'px');
+    for (const v of ['rounded', 'windows', 'mac']) b.toggle('style-' + v, s.barStyle === v);
+    b.toggle('side-left', s.barSide === 'left');
+    b.toggle('align-left', s.barTitleAlign === 'left');
+    b.toggle('accent-line', !!s.barAccentLine);
+    const home = s.barSide === 'left' ? $('left') : $('right');
+    if ($('controls').parentElement !== home) { if (s.barSide === 'left') home.prepend($('controls')); else home.append($('controls')); }
+    $('logo').hidden = s.barShowLogo === false;
+    $('appname').hidden = s.barShowName === false;
+    $('t-reload').hidden = !s.barShowReload;
+    $('t-find').hidden = !s.barShowFind;
+    $('t-shot').hidden = !s.barShowShot;
+    $('t-pin').hidden = !s.barShowPin;
+    $('t-dnd').hidden = !s.barShowDnd;
+    $('t-dnd').innerHTML = meta.dnd ? BELL_OFF : BELL;
+    $('t-dnd').classList.toggle('on', !!meta.dnd);
+    $('t-dnd').title = meta.dnd ? 'Do not disturb is on (Ctrl+Shift+D)' : 'Do not disturb (Ctrl+Shift+D)';
+    $('zoom').hidden = !meta.zoom || meta.zoom === 100;
+    $('zoom').textContent = meta.zoom + '%';
+    applyTheme();
+    paintClock();
+  }
+
+  /* ---- theme sync with the web app, or a custom bar colour ---- */
+  function applyTheme() {
+    const r = document.documentElement.style;
+    const names = ['bg', 'fg', 'dim', 'border', 'hover', 'accent'];
+    names.forEach(n => r.removeProperty('--tb-' + n));
+    if (theme) names.forEach(n => { if (theme[n]) r.setProperty('--tb-' + n, theme[n]); });
+    if (settings.barColorMode === 'custom' && /^#[0-9a-f]{6}$/i.test(settings.barColor || '')) {
+      const [R, G, B] = [1, 3, 5].map(i => parseInt(settings.barColor.slice(i, i + 2), 16));
+      const light = (R * 299 + G * 587 + B * 114) / 1000 > 140;
+      r.setProperty('--tb-bg', settings.barColor);
+      r.setProperty('--tb-fg', light ? '#18181b' : '#f4f4f5');
+      r.setProperty('--tb-dim', light ? 'rgba(0,0,0,.6)' : 'rgba(255,255,255,.65)');
+      r.setProperty('--tb-border', light ? 'rgba(0,0,0,.12)' : 'rgba(255,255,255,.12)');
+      r.setProperty('--tb-hover', light ? 'rgba(0,0,0,.09)' : 'rgba(255,255,255,.11)');
+    }
+    // The logo is white, so darken it whenever the bar is light.
+    const probe = document.createElement('i');
+    probe.style.color = 'var(--tb-bg)';
+    document.body.appendChild(probe);
+    const rgb = (getComputedStyle(probe).color.match(/[\d.]+/g) || [0, 0, 0]).map(Number);
+    probe.remove();
+    document.body.classList.toggle('light-bar', (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000 > 140);
+  }
+
+  function paintClock() {
+    const el = $('clock');
+    el.hidden = !settings.barShowClock;
+    el.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+  setInterval(paintClock, 5000);
+
   /* ---- chat / room / DM name ---- */
   function paintContext(animate) {
     const el = $('ctx');
-    const visible = showContext && ctx && ctx.title;
-    el.classList.toggle('hide', !visible);
+    const visible = !finding && settings.showContextInTitle !== false && ctx && ctx.title;
+    el.hidden = !visible;
     if (!visible) return;
     const apply = () => {
       $('ctx-icon').innerHTML = ICONS[ctx.kind] || ICONS.home;
@@ -154,11 +280,30 @@
     if (animate) { el.classList.add('swap'); setTimeout(apply, 110); } else apply();
   }
 
+  /* ---- find on page ---- */
+  const input = $('find-input');
+  function openFind() {
+    finding = true; $('find').hidden = false; paintContext(false);
+    input.focus(); input.select();
+    if (input.value) tb.find(input.value, true, false);
+  }
+  function closeFind() {
+    finding = false; $('find').hidden = true; $('find-count').textContent = ''; paintContext(false); tb.findClose();
+  }
+  input.oninput = () => tb.find(input.value, true, false);
+  input.onkeydown = e => {
+    if (e.key === 'Enter') tb.find(input.value, !e.shiftKey, true);
+    else if (e.key === 'Escape') closeFind();
+  };
+  $('find-prev').onclick = () => tb.find(input.value, false, true);
+  $('find-next').onclick = () => tb.find(input.value, true, true);
+  $('find-x').onclick = closeFind;
+
   /* ---- unread pill + taskbar overlay badge ---- */
   function paintUnread() {
     const p = $('unread');
     p.textContent = unread > 99 ? '99+' : String(unread);
-    p.classList.toggle('on', unread > 0);
+    p.hidden = !(unread > 0);
     if (!unread) { tb.setBadge(null, ''); return; }
     const c = document.createElement('canvas'); c.width = c.height = 32;
     const g = c.getContext('2d');
@@ -172,46 +317,49 @@
 
   /* ---- update pill ---- */
   const ARROW = '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg>';
+  let flashing = 0;
   function paintUpdate() {
+    if (flashing) return;
     const p = $('pill');
-    p.className = 'pill'; p.onclick = null;
+    p.className = 'pill'; p.onclick = null; p.hidden = true;
     if (!upd) return;
     if (upd.state === 'ready') {
-      p.innerHTML = ARROW + 'Restart to update'; p.classList.add('on'); p.onclick = () => tb.installUpdate();
+      p.innerHTML = ARROW + 'Restart to update'; p.hidden = false; p.onclick = () => tb.installUpdate();
       p.title = 'Version ' + upd.version + ' is ready to install';
     } else if (upd.web) {
-      p.innerHTML = ARROW + 'New version · Reload'; p.classList.add('on'); p.onclick = () => tb.applyWebUpdate();
+      p.innerHTML = ARROW + 'New version · Reload'; p.hidden = false; p.onclick = () => tb.applyWebUpdate();
       p.title = 'A new version of Cerium was deployed';
     } else if (upd.state === 'downloading') {
-      p.innerHTML = 'Updating… ' + (upd.percent || 0) + '%'; p.classList.add('on', 'static');
+      p.textContent = 'Updating… ' + (upd.percent || 0) + '%'; p.hidden = false; p.classList.add('static');
       p.title = 'Downloading version ' + (upd.version || '');
     }
   }
-
-  /* ---- theme sync with the web app ---- */
-  function applyTheme(t) {
-    if (!t) return;
-    const r = document.documentElement.style;
-    if (t.bg) r.setProperty('--tb-bg', t.bg);
-    if (t.fg) r.setProperty('--tb-fg', t.fg);
-    if (t.dim) r.setProperty('--tb-dim', t.dim);
-    if (t.border) r.setProperty('--tb-border', t.border);
-    if (t.hover) r.setProperty('--tb-hover', t.hover);
-    if (t.accent) r.setProperty('--tb-accent', t.accent);
+  function flashMessage(text) {
+    const p = $('pill');
+    clearTimeout(flashing);
+    p.className = 'pill static'; p.onclick = null; p.hidden = false; p.textContent = text; p.title = '';
+    flashing = setTimeout(() => { flashing = 0; paintUpdate(); }, 1800);
   }
+
+  const online = () => { $('offline').hidden = navigator.onLine; };
+  window.addEventListener('online', online);
+  window.addEventListener('offline', online);
 
   /* ---- boot ---- */
   const init = tb.init() || {};
-  showContext = !init.settings || init.settings.showContextInTitle !== false;
+  settings = init.settings || {}; meta = init.meta || {}; theme = init.theme || null;
   ctx = init.context || ctx; unread = init.unread || 0; upd = init.update || null;
-  applyState(init.state); applyTheme(init.theme); paintContext(false); paintUnread(); paintUpdate();
+  applyState(init.state); applySettings(); paintContext(false); paintUnread(); paintUpdate(); online();
 
   tb.onState(applyState);
-  tb.onTheme(applyTheme);
+  tb.onTheme(t => { theme = t; applyTheme(); });
   tb.onContext(c => { ctx = c; paintContext(true); });
   tb.onUnread(n => { unread = n; paintUnread(); });
   tb.onUpdate(u => { upd = u; paintUpdate(); });
-  tb.onSettings(p => { showContext = p.settings.showContextInTitle !== false; paintContext(false); });
+  tb.onSettings(p => { settings = p.settings; meta = p.meta; applySettings(); paintContext(false); });
+  tb.onFindOpen(openFind);
+  tb.onFindResult(r => { $('find-count').textContent = input.value ? r.active + '/' + r.total : ''; });
+  tb.onMessage(flashMessage);
 })();
 </script>
 </body>
